@@ -1,0 +1,192 @@
+---
+title: OAuth 2.0 認可コードフロー + PKCE によるログイン
+---
+sequenceDiagram
+    autonumber
+
+    actor user as 利用者
+    box rgb(238, 242, 252) クライアント
+        participant spa as SPA (ブラウザ)
+        participant bff as BFF
+    end
+    box rgb(240, 253, 250) 認可サーバー
+        participant authz as 認可エンドポイント
+        participant token as トークンエンドポイント
+        participant idp as ID プロバイダ
+    end
+    box rgb(254, 243, 242) バックエンド
+        participant api as リソース API
+        participant cache as セッションキャッシュ
+        participant db as ユーザー DB
+        participant audit as 監査ログ
+    end
+
+    rect rgb(245, 247, 252)
+    Note over user,audit: フェーズ 1 — 認可リクエストの開始
+
+    user->>spa: ログインボタンを押す
+    activate spa
+    spa->>spa: code_verifier を生成 (43-128 文字のランダム値)
+    spa->>spa: code_challenge = BASE64URL(SHA256(code_verifier))
+    spa->>spa: state と nonce を生成
+    Note right of spa: code_verifier / state / nonce は<br/>sessionStorage に退避する
+    spa->>authz: GET /authorize (client_id, redirect_uri, code_challenge, state, nonce)
+    deactivate spa
+    activate authz
+    authz->>authz: client_id と redirect_uri の完全一致を検証
+    alt redirect_uri が登録値と一致しない
+        authz--xspa: 400 invalid_request (リダイレクトしない)
+        authz->>audit: 不正な認可リクエストを記録
+        Note over authz,audit: リダイレクト先が信用できないため<br/>エラーは認可サーバー上で表示する
+    else 検証 OK
+        authz-->>user: ログイン画面を表示
+    end
+    deactivate authz
+    end
+
+    rect rgb(245, 247, 252)
+    Note over user,audit: フェーズ 2 — 利用者の認証
+
+    loop 最大 3 回まで再入力
+        user->>idp: ID とパスワードを入力
+        activate idp
+        idp->>db: SELECT user BY email
+        activate db
+        db-->>idp: ユーザーレコード (password_hash, mfa_enabled)
+        deactivate db
+        idp->>idp: Argon2id でパスワードを検証
+        alt パスワードが一致しない
+            idp-->>user: 認証エラーを表示
+            idp->>audit: ログイン失敗を記録 (email, IP, UA)
+            idp->>cache: 失敗回数をインクリメント
+        else 一致
+            idp-->>user: パスワード認証 OK
+        end
+        deactivate idp
+    end
+
+    break 失敗回数が 5 回を超えた
+        idp->>cache: アカウントを 15 分ロック
+        idp->>audit: ロックアウトを記録
+        idp-->>user: 429 しばらく待ってから再試行してください
+    end
+    end
+
+    rect rgb(245, 247, 252)
+    Note over user,audit: フェーズ 3 — 多要素認証
+
+    opt mfa_enabled が true
+        idp-->>user: ワンタイムコードの入力を要求
+        par SMS 送信
+            idp->>idp: TOTP の期待値を算出
+        and プッシュ通知
+            idp->>spa: 認証アプリへプッシュ通知
+        end
+        user->>idp: 6 桁のコードを入力
+        activate idp
+        critical TOTP の検証
+            idp->>idp: 時刻ずれ ±1 ステップを許容して照合
+        option コードが不一致
+            idp-->>user: コードが違います
+            idp->>audit: MFA 失敗を記録
+        option 検証サービスが応答しない
+            idp->>audit: MFA 検証タイムアウトを記録
+            idp-->>user: 時間をおいて再試行してください
+        end
+        deactivate idp
+    end
+    end
+
+    rect rgb(245, 247, 252)
+    Note over user,audit: フェーズ 4 — 認可コードの発行と交換
+
+    idp->>authz: 認証済みサブジェクトを引き渡す
+    activate authz
+    authz->>cache: code と code_challenge を紐づけて保存 (TTL 60 秒)
+    authz-->>spa: 302 redirect_uri?code=...&state=...
+    deactivate authz
+
+    activate spa
+    spa->>spa: 受け取った state を保存値と比較
+    alt state が一致しない
+        spa->>spa: 認可コードを破棄してフローを中止
+        spa-->>user: ログインをやり直してください
+    else 一致
+        spa->>bff: POST /auth/callback (code, code_verifier)
+        activate bff
+        bff->>token: POST /token (grant_type=authorization_code, code, code_verifier)
+        activate token
+        token->>cache: code に対応する code_challenge を取得
+        activate cache
+        cache-->>token: code_challenge
+        deactivate cache
+        token->>token: BASE64URL(SHA256(code_verifier)) と突き合わせ
+        alt PKCE 検証に失敗
+            token-->>bff: 400 invalid_grant
+            token->>audit: コード横取りの疑いを記録
+        else 検証 OK
+            token->>cache: code を即時失効 (一度きりの使用)
+            token-->>bff: access_token / refresh_token / id_token
+        end
+        deactivate token
+        bff->>bff: id_token の署名と nonce を検証
+        bff->>cache: サーバーサイドセッションを作成
+        bff-->>spa: Set-Cookie: session=... (HttpOnly, Secure, SameSite=Lax)
+        deactivate bff
+        spa-->>user: ホーム画面を表示
+    end
+    deactivate spa
+    end
+
+    rect rgb(245, 247, 252)
+    Note over user,audit: フェーズ 5 — API 呼び出しとトークン更新
+
+    user->>spa: プロフィール画面を開く
+    activate spa
+    spa->>bff: GET /api/profile (session cookie)
+    activate bff
+    bff->>cache: セッションから access_token を取得
+    activate cache
+    alt アクセストークンが有効
+        cache-->>bff: access_token
+    else 期限切れ
+        cache-->>bff: expired
+        deactivate cache
+        bff->>token: POST /token (grant_type=refresh_token)
+        activate token
+        token->>token: リフレッシュトークンのローテーション
+        token-->>bff: 新しい access_token / refresh_token
+        deactivate token
+        bff->>cache: セッションを更新
+    end
+    bff->>api: GET /profile (Authorization: Bearer ...)
+    activate api
+    api->>api: JWT の署名・aud・exp を検証
+    api->>db: SELECT profile BY user_id
+    activate db
+    db-->>api: プロフィール
+    deactivate db
+    api->>audit: 参照イベントを記録
+    api-->>bff: 200 プロフィール JSON
+    deactivate api
+    bff-->>spa: 200 プロフィール JSON
+    deactivate bff
+    spa-->>user: プロフィールを表示
+    deactivate spa
+    end
+
+    rect rgb(245, 247, 252)
+    Note over user,audit: フェーズ 6 — ログアウト
+
+    user->>spa: ログアウトを押す
+    activate spa
+    spa->>bff: POST /auth/logout
+    activate bff
+    bff->>token: POST /revoke (refresh_token)
+    bff->>cache: セッションを削除
+    bff->>audit: ログアウトを記録
+    bff-->>spa: 204 No Content + Set-Cookie 失効
+    deactivate bff
+    spa-->>user: ログイン画面へ戻る
+    deactivate spa
+    end

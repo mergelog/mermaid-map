@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+samples/*.mmd
+# 手書きサンプルは生成物ではないので追跡する
+!samples/authentication.mmd
+samples/*.pins.json
+test-results/
+playwright-report/
+.tmp-probe/
+*.log
+.DS_Store

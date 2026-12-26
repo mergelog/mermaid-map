@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="mmd-view-token" content="__MMD_VIEW_TOKEN__" />
+    <meta name="color-scheme" content="light dark" />
+    <title>mmd-view</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar" id="sidebar" aria-label="ブックマーク">
+        <header class="sidebar__head">
+          <h1 class="sidebar__title">ブックマーク</h1>
+          <span class="sidebar__count" id="pinCount" aria-label="ピン数">0</span>
+        </header>
+        <div class="sidebar__body" id="pinList"></div>
+        <footer class="sidebar__foot">
+          <span class="sidebar__file" id="fileName" title=""></span>
+        </footer>
+      </aside>
+
+      <main class="stage">
+        <div class="viewport" id="viewport" tabindex="0" role="application"
+             aria-label="シーケンス図ビューポート（ドラッグで移動、ホイールで拡大縮小）">
+          <div class="viewport__svg" id="svgHost"></div>
+          <div class="pin-layer" id="pinLayer" aria-label="ピン"></div>
+          <div class="viewport__hint" id="placementHint" hidden>
+            <span>図の上でクリックしてピンを置きます（Esc で中止）</span>
+          </div>
+        </div>
+
+        <div class="toolbar" role="toolbar" aria-label="表示操作">
+          <button type="button" class="icon-btn" id="toggleSidebar"
+                  title="ブックマークの表示切り替え" aria-label="ブックマークの表示切り替え"></button>
+          <span class="toolbar__sep" role="separator"></span>
+          <button type="button" class="btn" id="addPin" title="ピンを追加 (P)">ピンを追加</button>
+          <button type="button" class="icon-btn" id="togglePins"
+                  title="ピンの表示切り替え" aria-label="ピンの表示切り替え"></button>
+          <span class="toolbar__sep" role="separator"></span>
+          <button type="button" class="icon-btn" id="zoomOut" title="縮小 (-)" aria-label="縮小"></button>
+          <button type="button" class="toolbar__zoom" id="zoomLevel"
+                  title="クリックで 100% に戻す" aria-label="拡大率">100%</button>
+          <span class="toolbar__lod" id="lodBadge" hidden
+                title="縮小表示中のためメッセージ本文を省略しています（拡大すると表示されます）">ラベル省略</span>
+          <button type="button" class="icon-btn" id="zoomIn" title="拡大 (+)" aria-label="拡大"></button>
+          <button type="button" class="icon-btn" id="fitWidth" title="幅に合わせて先頭へ (W)"
+                  aria-label="幅に合わせて先頭へ"></button>
+          <button type="button" class="icon-btn" id="fit" title="全体表示 (0)" aria-label="全体表示"></button>
+        </div>
+
+        <div class="banner" id="banner" role="status" aria-live="polite" hidden></div>
+      </main>
+    </div>
+    <script type="module" src="/main.ts"></script>
+  </body>
+</html>

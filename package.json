@@ -1,0 +1,50 @@
+{
+  "name": "mmd-view",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Google Maps のような操作感で巨大な Mermaid シーケンス図を閲覧するローカルビューアー",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "mmd-view": "dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "build": "npm run build:client && npm run build:server",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "typecheck": "tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "start": "node dist/cli/index.js",
+    "dev": "npm run build && node dist/cli/index.js samples/sample-100.mmd",
+    "samples": "tsx scripts/generate-samples.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "pretest:e2e": "npm run build",
+    "test:e2e": "playwright test",
+    "test:e2e:perf": "playwright test tests/e2e/performance.spec.ts"
+  },
+  "dependencies": {
+    "chokidar": "^6.0.1",
+    "commander": "^15.1.0",
+    "express": "^5.3.0",
+    "lucide": "^1.96.0",
+    "mermaid": "^13.0.0",
+    "open": "^11.0.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "jsdom": "^29.1.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

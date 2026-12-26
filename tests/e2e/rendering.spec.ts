@@ -1,0 +1,137 @@
+/** 初期 SVG 描画と基本的な表示操作の検証。 */
+import { dragViewport, expect, openApp, test } from './fixtures.js';
+
+test('初期描画で SVG が表示され、全体表示になる', async ({ page, app }) => {
+  await openApp(page, app);
+
+  const svg = page.locator('#svgHost svg.diagram-svg');
+  await expect(svg).toBeAttached();
+
+  // Mermaid がシーケンス図として描画している
+  await expect(svg).toHaveAttribute('aria-roledescription', 'sequence');
+  await expect(page.locator('#svgHost svg text').first()).toBeVisible();
+
+  const { state, content, fitScale, viewBox } = await page.evaluate(() => ({
+    state: window.__mmdView.getState(),
+    content: window.__mmdView.getContent(),
+    fitScale: window.__mmdView.getFitScale(),
+    viewBox: window.__mmdView.getViewBox(),
+  }));
+
+  expect(content.width).toBeGreaterThan(0);
+  expect(content.height).toBeGreaterThan(0);
+  expect(state.scale).toBeCloseTo(fitScale, 6);
+
+  // 図全体が viewBox に収まっている
+  expect(viewBox.x).toBeLessThanOrEqual(content.x);
+  expect(viewBox.y).toBeLessThanOrEqual(content.y);
+  expect(viewBox.x + viewBox.width).toBeGreaterThanOrEqual(content.x + content.width);
+  expect(viewBox.y + viewBox.height).toBeGreaterThanOrEqual(content.y + content.height);
+});
+
+test('ファイル名がタイトルとフッターに出る', async ({ page, app }) => {
+  await openApp(page, app);
+  await expect(page).toHaveTitle(/diagram\.mmd/);
+  await expect(page.locator('#fileName')).toHaveText('diagram.mmd');
+});
+
+test('拡大率が表示され、操作に追従する', async ({ page, app }) => {
+  await openApp(page, app);
+  const zoom = page.locator('#zoomLevel');
+
+  const initial = await zoom.textContent();
+  expect(initial).toMatch(/%$/);
+
+  await page.locator('#zoomIn').click();
+  await expect
+    .poll(async () => page.evaluate(() => window.__mmdView.getState().scale))
+    .toBeGreaterThan((await page.evaluate(() => window.__mmdView.getFitScale())) * 1.2);
+
+  await expect(zoom).not.toHaveText(initial ?? '');
+});
+
+test('全体表示ボタンで元に戻る', async ({ page, app }) => {
+  await openApp(page, app);
+  const fitScale = await page.evaluate(() => window.__mmdView.getFitScale());
+
+  await page.locator('#zoomIn').click();
+  await page.locator('#zoomIn').click();
+  await dragViewport(page, { x: 700, y: 400 }, { x: 500, y: 250 });
+  expect(await page.evaluate(() => window.__mmdView.getState().scale)).toBeGreaterThan(fitScale);
+
+  await page.locator('#fit').click();
+  await expect
+    .poll(async () => page.evaluate(() => window.__mmdView.getState().scale), { timeout: 5000 })
+    .toBeCloseTo(fitScale, 4);
+});
+
+test('パン・ズームで SVG 要素を作り直さない', async ({ page, app }) => {
+  await openApp(page, app);
+
+  // 同一の SVG 要素であり続けることを確認するため印を付ける
+  await page.evaluate(() => {
+    document.querySelector('#svgHost svg')!.setAttribute('data-e2e-mark', 'original');
+  });
+
+  await dragViewport(page, { x: 700, y: 400 }, { x: 600, y: 300 });
+  await page.mouse.move(700, 400);
+  await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(100);
+
+  await expect(page.locator('#svgHost svg')).toHaveAttribute('data-e2e-mark', 'original');
+  await expect(page.locator('#svgHost svg')).toHaveCount(1);
+});
+
+test('左ペインを表示・非表示できる', async ({ page, app }) => {
+  await openApp(page, app);
+  const sidebar = page.locator('#sidebar');
+  await expect(sidebar).toBeVisible();
+
+  await page.locator('#toggleSidebar').click();
+  await expect(sidebar).toBeHidden();
+
+  await page.locator('#toggleSidebar').click();
+  await expect(sidebar).toBeVisible();
+});
+
+test('セキュリティヘッダと CSP が効いている', async ({ page, app }) => {
+  const response = await page.goto(app.url);
+  const headers = response!.headers();
+  expect(headers['content-security-policy']).toContain("default-src 'none'");
+  expect(headers['x-content-type-options']).toBe('nosniff');
+
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await openApp(page, app);
+  expect(errors).toEqual([]);
+});
+
+test('縮小時はラベルを省略し、拡大すると復帰する（表示詳細度）', async ({ page, app }) => {
+  await openApp(page, app);
+
+  const badge = page.locator('#lodBadge');
+  const readable = await page.evaluate(() => window.__mmdView.getReadableScale());
+
+  // 大きく縮小してラベル省略状態にする
+  await page.mouse.move(700, 400);
+  for (let i = 0; i < 12; i += 1) await page.mouse.wheel(0, 500);
+  await page.waitForTimeout(150);
+
+  const smallScale = await page.evaluate(() => window.__mmdView.getState().scale);
+  if (smallScale < readable) {
+    expect(await page.evaluate(() => window.__mmdView.getLabelsHidden())).toBe(true);
+    await expect(badge).toBeVisible();
+    await expect(page.locator('#svgHost svg.is-labels-hidden')).toHaveCount(1);
+    // メッセージ本文は非表示だが、参加者名は残る（全体構造の手がかり）
+    await expect(page.locator('#svgHost svg .messageText').first()).toBeHidden();
+    await expect(page.locator('#svgHost svg text.actor-box').first()).toBeVisible();
+  }
+
+  // 拡大するとラベルが戻る
+  for (let i = 0; i < 25; i += 1) await page.mouse.wheel(0, -500);
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.__mmdView.getState().scale)).toBeGreaterThan(readable);
+  expect(await page.evaluate(() => window.__mmdView.getLabelsHidden())).toBe(false);
+  await expect(badge).toBeHidden();
+  await expect(page.locator('#svgHost svg .messageText').first()).toBeVisible();
+});
