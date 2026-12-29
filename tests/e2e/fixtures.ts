@@ -56,6 +56,8 @@ export interface AppFixture {
   writePins(pins: readonly Pin[], name?: string): Promise<void>;
   /** フォルダ内のファイル名一覧。 */
   listFiles(): Promise<string[]>;
+  /** フォルダ内のファイルを読む（無ければ null）。 */
+  readFile(name: string): Promise<string | null>;
   /** 「フォルダを開く」を押して初期描画まで待つ。 */
   open(): Promise<void>;
 }
@@ -71,6 +73,8 @@ export interface TestHooks {
   getLabelsHidden(): boolean;
   getReadableScale(): number;
   getFileName(): string;
+  /** 現在のフォルダに割り当てられた ID（ショートカットの #ws=）。 */
+  getWorkspaceId(): string;
   clientToSvg(x: number, y: number): { x: number; y: number };
   svgToClient(x: number, y: number): { x: number; y: number };
   /** ファイル変更の確認を即時に 1 回走らせる（ポーリング待ちを省くため）。 */
@@ -189,6 +193,7 @@ async function startApp(page: Page, options: AppOptions = {}): Promise<AppFixtur
     write: (source, name) => writeFile(page, name ?? fileName, source),
     remove: (name) => removeFile(page, name ?? fileName),
     listFiles: () => listFiles(page),
+    readFile: (name) => readFile(page, name),
     readPins: async (name) => {
       const raw = await readFile(page, `${name ?? fileName}.pins.json`);
       if (!raw) return [];

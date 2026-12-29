@@ -10,6 +10,7 @@
  */
 import { BookmarkRepository } from './BookmarkRepository.js';
 import { ensurePermission, type PermissionMode } from './permissions.js';
+import { shortcutHtml, shortcutNameFor, type ShortcutTarget } from './shortcut.js';
 import { isDiagramFileName } from './source.js';
 
 /** ドロップされた項目から取り出せたハンドル。 */
@@ -85,6 +86,27 @@ export class Workspace {
 
   repositoryFor(fileName: string): BookmarkRepository {
     return new BookmarkRepository(this.dir, fileName);
+  }
+
+  /**
+   * ダブルクリックで目的の図を開くためのショートカットを、このフォルダに書き出す。
+   * 作成したファイル名を返す。
+   *
+   * `.url`（Windows のインターネットショートカット）は Chromium が書き込みを拒否するため、
+   * どの OS でも開ける HTML リダイレクタを置く。
+   */
+  async writeShortcut(target: ShortcutTarget, fileName: string): Promise<string> {
+    const name = shortcutNameFor(fileName);
+    const handle = await this.dir.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    try {
+      await writable.write(shortcutHtml(target, fileName));
+      await writable.close();
+    } catch (error) {
+      await writable.abort().catch(() => undefined);
+      throw error;
+    }
+    return name;
   }
 }
 

@@ -22,8 +22,15 @@ import { FileWatcher } from './modules/workspace/FileWatcher.js';
 import {
   clearLastWorkspace,
   loadLastWorkspace,
-  saveLastWorkspace,
+  loadWorkspace,
+  rememberWorkspace,
 } from './modules/workspace/handle-store.js';
+import {
+  baseUrlOf,
+  parseShortcutHash,
+  shortcutUrl,
+  type ShortcutTarget,
+} from './modules/workspace/shortcut.js';
 import { hasPermission, isFileSystemAccessSupported } from './modules/workspace/permissions.js';
 import { NoMermaidBlockError, readDiagramFile, pinsNameFor } from './modules/workspace/source.js';
 import type { SourceSnapshot } from './modules/workspace/source.js';
@@ -44,6 +51,7 @@ const dom = {
   sidebar: element('sidebar'),
   fileList: element('fileList'),
   changeFolder: element<HTMLButtonElement>('changeFolder'),
+  makeShortcut: element<HTMLButtonElement>('makeShortcut'),
   pinList: element('pinList'),
   pinCount: element('pinCount'),
   fileName: element('fileName'),
@@ -157,6 +165,7 @@ const state = {
   placing: false,
   bannerTimer: 0 as ReturnType<typeof setTimeout> | 0,
   workspace: undefined as Workspace | undefined,
+  workspaceId: '' as string,
   fileName: '' as string,
   repository: undefined as BookmarkRepository | undefined,
 };
@@ -355,7 +364,7 @@ async function openWorkspace(
   }
 
   state.workspace = workspace;
-  await saveLastWorkspace(workspace.dir);
+  state.workspaceId = await rememberWorkspace(workspace.dir);
 
   dom.startScreen.hidden = true;
   dom.app.hidden = false;
@@ -423,7 +432,82 @@ async function selectFile(name: string): Promise<void> {
   }
 
   watcher.watch(handle, snapshot);
-  void saveLastWorkspace(workspace.dir, name);
+  void rememberWorkspace(workspace.dir, name);
+  syncLocationHash();
+}
+
+/**
+ * 現在開いているフォルダ・ファイルを URL のハッシュに反映する。
+ * ブラウザのブックマークがそのままショートカットとして使えるようにするため。
+ * ハッシュはサーバーへ送られないので、フォルダ ID やファイル名が外に出ることはない。
+ */
+function syncLocationHash(): void {
+  if (!state.workspaceId || !state.fileName) return;
+  const hash = shortcutUrl(currentShortcutTarget()).replace(/^[^#]*/, '');
+  if (location.hash === hash) return;
+  history.replaceState(null, '', hash);
+}
+
+/**
+ * ハッシュ（ショートカット）が指すフォルダ・ファイルを開く。
+ * 処理したら true。
+ *
+ * 起動時だけでなく hashchange でも呼ぶ。アプリを開いたままショートカットを踏むと
+ * ハッシュだけが変わり、ページは再読み込みされないため。
+ */
+async function applyShortcutHash(): Promise<boolean> {
+  const requested = parseShortcutHash(location.hash);
+  if (!requested.workspaceId) return false;
+
+  // 同じフォルダなら、ファイルの切り替えだけで済む
+  if (requested.workspaceId === state.workspaceId && state.workspace) {
+    if (requested.fileName && requested.fileName !== state.fileName) {
+      await selectFile(requested.fileName);
+    }
+    return true;
+  }
+
+  const stored = await loadWorkspace(requested.workspaceId);
+  if (!stored) {
+    const message =
+      'このショートカットが指すフォルダは、このブラウザにまだ登録されていません。フォルダを選んでください。';
+    if (state.workspace) showBanner(message, 'warn');
+    else showStartError(message);
+    return false;
+  }
+
+  const workspace = new Workspace(stored.dir);
+  const preferFile = requested.fileName ?? stored.fileName;
+  if (await hasPermission(stored.dir, 'readwrite')) {
+    await openWorkspace(workspace, { ...(preferFile ? { preferFile } : {}) });
+    return true;
+  }
+
+  // 権限が切れている。requestPermission はユーザー操作中にしか呼べないのでボタンに紐づける
+  dom.app.hidden = true;
+  dom.startScreen.hidden = false;
+  offerReopen(workspace, stored.dir.name, preferFile);
+  return true;
+}
+
+function currentShortcutTarget(): ShortcutTarget {
+  return {
+    baseUrl: baseUrlOf(location),
+    workspaceId: state.workspaceId,
+    ...(state.fileName ? { fileName: state.fileName } : {}),
+  };
+}
+
+/** 現在のファイルを開くショートカットを、同じフォルダに書き出す。 */
+async function createShortcut(): Promise<void> {
+  const workspace = state.workspace;
+  if (!workspace || !state.fileName) return;
+  try {
+    const name = await workspace.writeShortcut(currentShortcutTarget(), state.fileName);
+    showBanner(`${name} を作成しました。ダブルクリックでこの図を開けます。`, 'info');
+  } catch (error) {
+    showBanner(`ショートカットを作成できませんでした: ${(error as Error).message}`, 'error');
+  }
 }
 
 /** 外部エディタ・AI エージェントによる変更を反映する。 */
@@ -489,6 +573,7 @@ function bindUi(): void {
   dom.fit.append(icon('expand', 16));
   dom.addPin.prepend(icon('plus', 15));
   dom.changeFolder.prepend(icon('folder', 14));
+  dom.makeShortcut.append(icon('link', 14));
   dom.openFolder.prepend(icon('folder', 16));
 
   dom.toggleSidebar.addEventListener('click', () => toggleSidebar());
@@ -506,6 +591,7 @@ function bindUi(): void {
 
   dom.openFolder.addEventListener('click', () => void pickWorkspace());
   dom.changeFolder.addEventListener('click', () => void pickWorkspace());
+  dom.makeShortcut.addEventListener('click', () => void createShortcut());
 
   // 図を操作したらキーボード操作も受けられるようにフォーカスを移す。
   // 起動時に focus() すると :focus-visible のリングが出てしまうため、
@@ -542,6 +628,12 @@ function bindUi(): void {
       event.preventDefault();
       void viewport.fitWidth({ animate: true });
     }
+  });
+
+  // ハッシュだけが変わる遷移（アプリを開いたままショートカットを踏んだ場合）に追従する。
+  // syncLocationHash() は replaceState を使うため、このイベントは発火しない。
+  window.addEventListener('hashchange', () => {
+    void applyShortcutHash();
   });
 
   window.addEventListener('beforeunload', () => {
@@ -612,6 +704,9 @@ async function boot(): Promise<void> {
   void warmupMermaid();
   exposeTestHooks();
 
+  // ショートカット（#ws=<id>&file=<name>）から開かれた場合は、そのフォルダを優先する
+  if (await applyShortcutHash()) return;
+
   const last = await loadLastWorkspace();
   if (last) {
     // 権限が残っていれば自動で開く。残っていなければ 1 クリックで再取得する
@@ -621,23 +716,28 @@ async function boot(): Promise<void> {
         ...(last.fileName ? { preferFile: last.fileName } : {}),
       });
     } else {
-      dom.lastFolderName.textContent = last.dir.name;
-      dom.reopenLast.hidden = false;
-      dom.reopenLast.addEventListener('click', () => {
-        void (async () => {
-          const workspace = new Workspace(last.dir);
-          if (!(await workspace.ensurePermission('readwrite'))) {
-            showStartError('アクセスが許可されませんでした。');
-            await clearLastWorkspace();
-            return;
-          }
-          await openWorkspace(workspace, {
-            ...(last.fileName ? { preferFile: last.fileName } : {}),
-          });
-        })();
-      });
+      offerReopen(new Workspace(last.dir), last.dir.name, last.fileName);
     }
   }
+}
+
+/**
+ * 権限が切れているフォルダを 1 クリックで開き直せるようにする。
+ * `requestPermission()` はユーザー操作中にしか呼べないため、ボタンに紐づける。
+ */
+function offerReopen(workspace: Workspace, folderName: string, preferFile?: string): void {
+  dom.lastFolderName.textContent = folderName;
+  dom.reopenLast.hidden = false;
+  dom.reopenLast.addEventListener('click', () => {
+    void (async () => {
+      if (!(await workspace.ensurePermission('readwrite'))) {
+        showStartError('アクセスが許可されませんでした。');
+        await clearLastWorkspace();
+        return;
+      }
+      await openWorkspace(workspace, { ...(preferFile ? { preferFile } : {}) });
+    })();
+  });
 }
 
 /**
@@ -656,6 +756,7 @@ function exposeTestHooks(): void {
       getLabelsHidden: () => lod.labelsHidden,
       getReadableScale: () => lod.readableScale,
       getFileName: () => state.fileName,
+      getWorkspaceId: () => state.workspaceId,
       clientToSvg: (x: number, y: number) => viewport.clientToSvgExact({ x, y }),
       svgToClient: (x: number, y: number) => viewport.svgToClient({ x, y }),
       checkForChanges: () => watcher.check(),
