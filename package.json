@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:local": "vite build --config vite.config.local.ts",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "samples": "tsx scripts/generate-samples.ts",
@@ -19,6 +20,8 @@
     "test:watch": "vitest",
     "pretest:e2e": "npm run build",
     "test:e2e": "playwright test",
+    "pretest:e2e:local": "npm run build:local",
+    "test:e2e:local": "playwright test --config playwright.local.config.ts",
     "test:e2e:perf": "playwright test tests/e2e/performance.spec.ts"
   },
   "dependencies": {

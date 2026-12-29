@@ -5,6 +5,8 @@ import { defineConfig, devices } from '@playwright/test';
  *
  * アプリはサーバーを持たない静的サイトなので、ビルド結果を
  * `vite preview` で配信し、そこへアクセスする（本番と同じ配信形態）。
+ * ローカル版（1 枚の HTML を file:// で開く形態）は playwright.local.config.ts で、
+ * ここと同じスペックを使って検証する。
  * ファイル操作は File System Access API 経由で、
  * テストでは OPFS のフォルダに差し替える（tests/e2e/fixtures.ts 参照）。
  */
@@ -13,6 +15,8 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 export default defineConfig({
   testDir: './tests/e2e',
+  // ローカル版（file://）だけの検証は playwright.local.config.ts で実行する
+  testIgnore: ['**/local-file.spec.ts'],
   fullyParallel: false,
   workers: 1,
   timeout: 90_000,

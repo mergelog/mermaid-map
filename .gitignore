@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-local/
 coverage/
 samples/*.mmd
 # 手書きサンプルは生成物ではないので追跡する

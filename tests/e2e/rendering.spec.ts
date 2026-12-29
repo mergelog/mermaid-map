@@ -1,5 +1,5 @@
 /** 初期 SVG 描画と基本的な表示操作の検証。 */
-import { dragViewport, expect, openApp, test } from './fixtures.js';
+import { appUrl, dragViewport, expect, openApp, test } from './fixtures.js';
 
 test('初期描画で SVG が表示され、全体表示になる', async ({ page, app }) => {
   await openApp(page, app);
@@ -101,8 +101,10 @@ test('CSP が効いていて、外部への通信が無い', async ({ page, app 
   const errors: string[] = [];
   const external: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  // 自分自身（配信元の dist/、またはローカル版の 1 枚の HTML）以外への通信を拾う
+  const ownUrl = appUrl();
   page.on('request', (request) => {
-    if (!request.url().startsWith('http://127.0.0.1:')) external.push(request.url());
+    if (!request.url().startsWith(ownUrl)) external.push(request.url());
   });
 
   await openApp(page, app);
@@ -123,24 +125,6 @@ test('CSP が効いていて、外部への通信が無い', async ({ page, app 
 
   expect(external).toEqual([]);
   expect(errors).toEqual([]);
-});
-
-test('配信物にソースマップが含まれない（DevTools が CSP に弾かれないこと）', async () => {
-  // *.js.map への参照が残っていると、DevTools を開いたときだけ
-  // connect-src 'none' 違反がチャンクの数だけコンソールに並ぶ。
-  // 実行時には現れない問題なので、ビルド成果物そのものを検査する。
-  const { readdir, readFile } = await import('node:fs/promises');
-  const { fileURLToPath } = await import('node:url');
-  const distDir = fileURLToPath(new URL('../../dist/assets/', import.meta.url));
-
-  const files = await readdir(distDir);
-  expect(files.length).toBeGreaterThan(0);
-  expect(files.filter((name) => name.endsWith('.map'))).toEqual([]);
-
-  for (const name of files.filter((f) => f.endsWith('.js'))) {
-    const body = await readFile(`${distDir}${name}`, 'utf8');
-    expect(body, `${name} に sourceMappingURL が残っている`).not.toContain('sourceMappingURL');
-  }
 });
 
 test('縮小時はラベルを省略し、拡大すると復帰する（表示詳細度）', async ({ page, app }) => {

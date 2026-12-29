@@ -4,9 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <!--
-      CSP はビルド時に vite.config.ts が meta タグとして差し込む
+      CSP はビルド時に meta タグとして差し込む
       （dev サーバーの HMR を止めないため、ここには書かない）。
       connect-src 'none' により fetch / XHR / WebSocket をすべて禁止している。
+      配信版は vite.config.ts、ローカル版（file://）は vite.config.local.ts が
+      それぞれの形態に合う内容を入れる（file:// では 'self' が効かないため）。
     -->
     <meta name="color-scheme" content="light dark" />
     <title>mmd-view</title>

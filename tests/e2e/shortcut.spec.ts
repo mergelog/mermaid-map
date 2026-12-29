@@ -1,5 +1,5 @@
 /** フォルダに置くショートカット（HTML リダイレクタ）と、リンクからの復元の検証。 */
-import { expect, openApp, test, waitForDiagram } from './fixtures.js';
+import { appUrl, expect, openApp, test, waitForDiagram } from './fixtures.js';
 
 test('ショートカットを作るとフォルダに HTML が置かれる', async ({ page, app }) => {
   await openApp(page, app);
@@ -15,8 +15,9 @@ test('ショートカットを作るとフォルダに HTML が置かれる', as
   expect(workspaceId).not.toBe('');
   expect(html).toContain('<meta http-equiv="refresh"');
   expect(html).toContain(`#ws=${workspaceId}&amp;file=diagram.mmd`);
-  // 転送先はこのアプリ自身
-  expect(html).toContain(new URL(page.url()).origin);
+  // 転送先はこのアプリ自身（file:// ではオリジンが null になるため、URL そのもので見る）
+  const appLocation = await page.evaluate(() => location.origin + location.pathname);
+  expect(html).toContain(appLocation);
 });
 
 test('ショートカットのリンクを開くと、そのフォルダとファイルが復元される', async ({
@@ -37,7 +38,7 @@ test('ショートカットのリンクを開くと、そのフォルダとフ�
   await page.locator('.file-item', { hasText: 'diagram.mmd' }).click();
   await expect(page.locator('#svgHost svg.diagram-svg')).toContainText('Database');
 
-  await page.goto(`/#ws=${workspaceId}&file=other.mmd`);
+  await page.goto(appUrl(`#ws=${workspaceId}&file=other.mmd`));
   await waitForDiagram(page);
 
   // 起動画面を出さずに、ショートカットが指すファイルが開く
@@ -58,7 +59,7 @@ test('開いているファイルが URL のハッシュに反映される', asy
 test('未知のフォルダを指すショートカットは起動画面に案内を出す', async ({ page, startApp }) => {
   await startApp({ open: false });
 
-  await page.goto('/#ws=unknown-id-9999&file=diagram.mmd');
+  await page.goto(appUrl('#ws=unknown-id-9999&file=diagram.mmd'));
   await page.waitForFunction(() => Boolean(window.__mmdView));
 
   await expect(page.locator('#startScreen')).toBeVisible();

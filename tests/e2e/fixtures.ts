@@ -18,6 +18,19 @@ import type { Pin } from '../../src/shared/types.js';
 /** OPFS 内に作るテスト用フォルダ名。 */
 const WORKSPACE_DIR = 'mmd-view-e2e';
 
+/**
+ * アプリの URL。
+ *
+ * 配信版は `vite preview`（`http://127.0.0.1:4173`）、
+ * ローカル版は `file:///…/dist-local/mmd-view.html` を指す。
+ * どちらで動かしてもスペックを共有できるよう、設定の baseURL をそのまま使う。
+ */
+export function appUrl(hash = ''): string {
+  const url = base.info().project.use.baseURL;
+  if (!url) throw new Error('baseURL が設定されていません');
+  return `${url}${hash}`;
+}
+
 export const SIMPLE_DIAGRAM = `sequenceDiagram
     autonumber
     participant browser as Browser
@@ -183,7 +196,7 @@ async function startApp(page: Page, options: AppOptions = {}): Promise<AppFixtur
   };
 
   await installPickerStub(page);
-  await page.goto('/');
+  await page.goto(appUrl());
   await page.waitForFunction(() => Boolean(window.__mmdView));
   await seedWorkspace(page, files);
 

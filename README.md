@@ -22,6 +22,11 @@
 > ローカルフォルダの読み書きに File System Access API を使うためです。
 > Firefox / Safari では起動画面に非対応の案内を表示します。
 
+> **ローカル版（`file://`）**
+> 配信も使わず、HTML を 1 枚ダブルクリックするだけで使う形態も用意しています。
+> `npm run build:local` で `dist-local/mmd-view.html` が 1 ファイルだけ出力されます
+> （使い方は「1. 使い方 → ローカル版」、設計の理由は 3.14）。
+
 ---
 
 ## 1. 使い方
@@ -40,6 +45,34 @@ npm run preview     # http://127.0.0.1:4173 で確認する
 `dist/` はそのまま任意の静的ホスティング（GitHub Pages 等）に置けます。
 ビルド出力は相対パス（`base: './'`）なので、サブディレクトリ配信でも動きます。
 開発中は `npm run dev` で Vite の開発サーバーが使えます。
+
+### ローカル版（`file://` で開く）
+
+配信サーバーも用意せず、**HTML を 1 枚ダブルクリックするだけ**で使う形態も用意しています。
+
+```bash
+npm run build:local   # dist-local/mmd-view.html を 1 ファイルだけ出力する
+```
+
+あとは `mmd-view.html` をダブルクリックするだけです（`file://` のまま動きます）。
+既定のブラウザが Chrome / Edge でない場合は、ブラウザのウィンドウへドロップするか
+「このアプリケーションで開く」で Chrome / Edge を選んでください
+（Firefox / Safari では非対応の案内が出ます）。
+
+- 出力は **HTML 1 ファイル（約 2.6MB）だけ**です。JS も CSS も中に埋め込んであるので、
+  このファイルをどこに置いても（USB メモリ・共有フォルダ・ダウンロードフォルダ）そのまま開けます。
+- 操作・ピンの保存先・ショートカットは公開版とまったく同じです。アプリのコードは共通で、
+  **違うのは配り方だけ**です（`vite.config.local.ts`）。
+- `file://` でも File System Access API（フォルダの読み書き）・IndexedDB（フォルダの記憶）・
+  Web Crypto（ハッシュ）はすべて動きます。実測で確認しました（3.14 参照）。
+
+ローカル版だけの注意点が 2 つあります。
+
+- **記憶したフォルダは、ローカルの HTML すべてで共有されます。**
+  `file://` のページは個別のオリジンを持たず、まとめて 1 つの `file://` として
+  扱われるためです（`mmd-view.html` を 2 箇所に置いても、記憶は同じ 1 つ）。
+- **ショートカットの転送先は、作成時点の `mmd-view.html` の絶対パス**です。
+  HTML を移動・改名するとリンクが切れます（ショートカットを作り直せば直ります）。
 
 ### 図を開く
 
@@ -158,6 +191,13 @@ src/
     ├── mermaid-block.ts            Markdown からの mermaid ブロック抽出（純粋関数）
     └── viewport-math.ts            座標変換の純粋関数（共通化した変換処理）
 ```
+
+ビルド設定は 2 つあり、**出力の形だけ**が違います（アプリのコードは共通）。
+
+| 設定 | 出力 | 用途 |
+|---|---|---|
+| `vite.config.ts` | `dist/`（HTML + 分割された JS / CSS） | 静的ホスティング（GitHub Pages） |
+| `vite.config.local.ts` | `dist-local/mmd-view.html`（1 ファイル） | `file://` でそのまま開く（3.14） |
 
 ### データの出入り
 
@@ -390,6 +430,50 @@ macOS の `.webloc` は書けましたが OS 専用です。
 ハッシュだけが変わる遷移はページを再読み込みしないので、`hashchange` も購読しています
 （アプリを開いたままショートカットを踏んだ場合に効きます）。
 
+### 3.14 ローカル版は「1 枚の HTML」にする
+
+`file://` で開くとき、何が動いて何が動かないのかを先に実測しました（Chrome 150 / macOS 12）。
+
+| 項目 | `file://` での結果 |
+|---|---|
+| `showDirectoryPicker()` | ある。オリジンを理由に拒否されない（ダイアログ自体は手動確認） |
+| `createWritable()` / `isSameEntry()` / フォルダの列挙 | 動く（E2E で実行して確認） |
+| フォルダのドロップ（`getAsFileSystemHandle()`） | ある（ドロップ操作自体は手動確認） |
+| 権限 API（`queryPermission` / `requestPermission`） | ある（ダイアログは手動確認） |
+| IndexedDB（フォルダの記憶） | 動く。ただし**すべての `file://` で 1 つのオリジンを共有する** |
+| Web Crypto（`crypto.subtle`、ソースのハッシュ） | 動く（`isSecureContext` は true） |
+| `history.replaceState()`（URL へのハッシュ反映） | 動く |
+| `meta refresh` による `file://` → `file://` 転送（ショートカット） | 動く |
+| `<script type="module" src>` / `<link rel="stylesheet">` | **読めない**（CORS で拒否） |
+| OPFS（`navigator.storage.getDirectory()`） | 使えない（SecurityError。テスト側にだけ影響する — 6 章参照） |
+
+つまり **`file://` で詰まるのは「サブリソースを読めない」ことだけ**で、
+アプリの機能そのものは何も欠けません。そこでコードには手を入れず、
+配り方だけを変えています（`vite.config.local.ts`）。
+
+- **JS を 1 チャンクに畳む**（`codeSplitting: false`）。Mermaid は図種別ごとに
+  動的 import するため、通常ビルドでは 200 個のチャンクに分かれます。
+- **CSS もインライン化**し、`dist-local/mmd-view.html` 1 ファイルだけを出力する。
+- インラインなら取得が発生しないので、CORS の制約をそもそも踏まない。
+
+実装中に踏んだ罠が 2 つあります。どちらもビルド時のガードで再発を止めています。
+
+- **`__VITE_PRELOAD__<hash>` が残る。** Vite は動的 import を
+  `__vitePreload(() => import(...), __VITE_PRELOAD__<hash>, ...)` に書き換え、
+  第 2 引数（先読みするチャンクの一覧）をチャンク確定後に埋めます。
+  コード分割が無いと埋める処理が走らず、識別子のまま残って実行時に
+  `__VITE_PRELOAD__… is not defined` になります（Mermaid の描画が全滅します）。
+  分割が無い＝先読みする依存も無いので `void 0` に潰しました。
+- **CSP の `'self'` が効かない。** `file://` は不透明なオリジンとして扱われるため、
+  `script-src 'self'` は何にもマッチしません。かといって `'unsafe-inline'` にはしたくないので、
+  **インラインスクリプトの sha256 ハッシュ**を許可しています。
+  ビルド時に中身から計算するので、1 バイトでも書き換えられたスクリプトは実行されません。
+
+ビルドの最後に「成果物が 1 ファイルであること」「外部参照が残っていないこと」
+「プレースホルダが残っていないこと」を検査し、満たさなければビルドを失敗させます。
+`file://` での失敗は実行するまで分からない（配信では気付けない）ため、
+出力の形そのものを機械で押さえています。
+
 ---
 
 ## 4. 性能検証
@@ -486,8 +570,10 @@ p50・ズーム p95・ヒープは実行ごとのばらつきに埋もれ、こ�
 - **Chromium 系ブラウザ専用**です（Chrome / Edge）。
   Firefox / Safari は File System Access API のフォルダ選択に対応していないため、
   起動画面で案内を出して何も表示しません。
-- **`file://` では動きません。** 動的 import が CORS で拒否されるためです（実測で確認）。
-  静的ホスティングか `npm run preview` 経由で開いてください。
+- **`file://` で開くには専用ビルド（`npm run build:local`）が要ります。**
+  通常の `dist/` は `<script type="module" src>` と `<link rel="stylesheet">` を持つため、
+  `file://` では CORS で拒否されます（実測で確認）。
+  ローカル版はこれを 1 ファイルに畳んで回避しています（3.14 参照）。
 - **変更検知はポーリング（1 秒間隔）**です。Chokidar のようなイベント駆動ではないため、
   反映は最大 1 秒遅れます。また「同じミリ秒・同じバイト数の連続保存」は検知できません。
 - **対象はシーケンス図を想定**しています。他の図種別も Mermaid が対応していれば表示できますが、
@@ -514,17 +600,19 @@ p50・ズーム p95・ヒープは実行ごとのばらつきに埋もれ、こ�
 ## 6. テスト
 
 ```bash
-npm test            # ユニットテスト（Vitest）
-npm run test:e2e    # E2E テスト（Playwright）※ 実行前に自動でビルドします
-npm run test:e2e:perf  # 性能計測のみ
-npm run typecheck   # 型チェック
+npm test                 # ユニットテスト（Vitest）
+npm run test:e2e         # E2E テスト（Playwright）※ 実行前に自動でビルドします
+npm run test:e2e:local   # 同じ E2E を、ローカル版（file:// の 1 ファイル）に対して実行する
+npm run test:e2e:perf    # 性能計測のみ
+npm run typecheck        # 型チェック
 ```
 
 ### 結果
 
 ```
-ユニットテスト  146 passed (12 files)
-E2E テスト       61 passed (8 files)
+ユニットテスト            146 passed (12 files)
+E2E テスト（配信版）       61 passed (9 files)
+E2E テスト（ローカル版）    62 passed (8 files)   ← file:// の 1 ファイルに対して同じスペックを実行
 ```
 
 ### ローカルファイルをどうテストしているか
@@ -543,6 +631,30 @@ OPFS のハンドルは本物の `FileSystemDirectoryHandle` / `FileSystemFileHa
 
 ユニットテストでは、同じ API のインメモリ実装（`tests/unit/fake-fs.ts`）を使い、
 「書き込みは `close()` で初めて反映される」といった性質を再現しています。
+
+### ローカル版（`file://`）をどうテストしているか
+
+アプリのコードは公開版と共通なので、**同じスペックをそのまま `file://` で動かします**
+（`playwright.local.config.ts` が `dist-local/mmd-view.html` を直接開きます）。
+スペック側は設定の `baseURL` を見るだけで、どちらの形態でも動きます（`fixtures.ts` の `appUrl()`）。
+
+ただし `file://` では OPFS が使えない（SecurityError）ため、上のピッカースタブが成立しません。
+そこでローカル版のテストだけ Chrome に `--allow-file-access-from-files` を付けています。
+このフラグが効くのは**テスト用スタブが使う OPFS だけ**で、アプリ自身は OPFS を使わないため、
+実装の不備を隠すことはありません。
+`file://` で本当に効いてくる「サブリソースを読めない」制約のほうは、フラグでは隠せない形
+——**ビルド成果物そのものの検査**——で押さえています（`local-file.spec.ts`）。
+
+- 出力が HTML 1 ファイルだけであること
+- 外枠に `src` / `href` が残っていないこと（favicon の `data:` を除く）
+- CSP がインラインスクリプトを sha256 ハッシュで許可していること（`'unsafe-inline'` ではない）
+- `file://` で実際に図が描画され、CSP 違反もエラーも出ないこと
+- ショートカットの転送先が、その HTML 自身の `file://` パスになること
+
+公開版と同じく、**ネイティブのフォルダ選択ダイアログと権限ダイアログは自動化できません**。
+`file://` でも `showDirectoryPicker` が存在し、オリジンを理由に拒否されないことまでは
+実測で確認していますが（不透明なオリジンでも `isSecureContext` は true）、
+ダイアログが実際に出て読み書きが許可されるところは手動で確認します。
 
 ### カバーしている要件
 
@@ -568,6 +680,7 @@ OPFS のハンドルは本物の `FileSystemDirectoryHandle` / `FileSystemFileHa
 | 権限・ドロップの取り扱い | `workspace-Workspace.test.ts` |
 | 取り違え防止（ファイルごとのピン・監視対象・切り替えの交錯） | `guards.spec.ts`, `workspace-FileWatcher.test.ts` |
 | 不正な入力（フォルダ外のファイル名・壊れた JSON・ファイル名の HTML） | `guards.spec.ts` |
+| ローカル版（`file://`）が 1 ファイルで完結し、そのまま動くこと | `local-file.spec.ts` |
 
 ---
 
