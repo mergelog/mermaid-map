@@ -3,19 +3,36 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="mmd-view-token" content="__MMD_VIEW_TOKEN__" />
+    <!--
+      CSP はビルド時に vite.config.ts が meta タグとして差し込む
+      （dev サーバーの HMR を止めないため、ここには書かない）。
+      connect-src 'none' により fetch / XHR / WebSocket をすべて禁止している。
+    -->
     <meta name="color-scheme" content="light dark" />
     <title>mmd-view</title>
     <link rel="icon" href="data:," />
   </head>
   <body>
-    <div class="app">
-      <aside class="sidebar" id="sidebar" aria-label="ブックマーク">
-        <header class="sidebar__head">
-          <h1 class="sidebar__title">ブックマーク</h1>
-          <span class="sidebar__count" id="pinCount" aria-label="ピン数">0</span>
-        </header>
-        <div class="sidebar__body" id="pinList"></div>
+    <div class="app" id="app" hidden>
+      <aside class="sidebar" id="sidebar" aria-label="ファイルとブックマーク">
+        <section class="sidebar__section sidebar__section--files">
+          <header class="sidebar__head">
+            <h2 class="sidebar__title">ファイル</h2>
+            <button type="button" class="btn btn--sm" id="changeFolder" title="別のフォルダを開く">
+              フォルダ
+            </button>
+          </header>
+          <div class="sidebar__files" id="fileList" role="listbox" aria-label="図ファイル"></div>
+        </section>
+
+        <section class="sidebar__section sidebar__section--pins">
+          <header class="sidebar__head">
+            <h2 class="sidebar__title">ブックマーク</h2>
+            <span class="sidebar__count" id="pinCount" aria-label="ピン数">0</span>
+          </header>
+          <div class="sidebar__body" id="pinList"></div>
+        </section>
+
         <footer class="sidebar__foot">
           <span class="sidebar__file" id="fileName" title=""></span>
         </footer>
@@ -53,6 +70,49 @@
         <div class="banner" id="banner" role="status" aria-live="polite" hidden></div>
       </main>
     </div>
+
+    <!-- 起動画面: フォルダを選ぶまで表示する -->
+    <div class="start" id="startScreen">
+      <div class="start__card">
+        <h1 class="start__title">mmd-view</h1>
+        <p class="start__lead">
+          Mermaid のシーケンス図を、Google Maps のような操作感で閲覧します。<br />
+          図とピンの読み書きはすべてこのブラウザの中で完結し、外部へは送信しません。
+        </p>
+
+        <div class="start__actions">
+          <button type="button" class="btn btn--primary btn--lg" id="openFolder">
+            フォルダを開く
+          </button>
+          <button type="button" class="btn btn--lg" id="reopenLast" hidden>
+            前回の <span id="lastFolderName"></span> を開く
+          </button>
+        </div>
+
+        <p class="start__hint">
+          フォルダをこの画面にドロップしても開けます（<code>.mmd</code> /
+          <code>.mermaid</code> / <code>.md</code> を一覧します）
+        </p>
+
+        <p class="start__note">
+          ピンは図と同じフォルダの <code>&lt;ファイル名&gt;.pins.json</code> に保存します。
+          そのためファイル単体ではなくフォルダを選びます。
+        </p>
+
+        <p class="start__error" id="startError" role="alert" hidden></p>
+
+        <div class="start__unsupported" id="unsupported" hidden>
+          <strong>このブラウザでは動作しません。</strong>
+          フォルダを開く File System Access API に対応していないためです。
+          Google Chrome か Microsoft Edge で開いてください。
+        </div>
+      </div>
+    </div>
+
+    <div class="dropzone" id="dropZone" hidden aria-hidden="true">
+      <div class="dropzone__box">フォルダをドロップして開く</div>
+    </div>
+
     <script type="module" src="/main.ts"></script>
   </body>
 </html>

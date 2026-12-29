@@ -1,21 +1,37 @@
 /**
  * クライアントのエントリポイント。各モジュールを結線する。
  *
+ * 本アプリはサーバーを持たず、ブラウザだけで動作する。
+ * ファイルの読み書きは File System Access API 経由で、
+ * ユーザーが選んだ（またはドロップした）フォルダの中だけに閉じている。
+ *
  * 責務分離の方針
  * - 図の生成は MermaidRenderer、表示制御は ViewportController、
- *   ピンの描画は PinLayer、ピンの状態管理は BookmarkManager に任せる
+ *   ピンの描画は PinLayer、ピンの状態管理は BookmarkManager、
+ *   ファイルの出入りは workspace/ 以下に任せる
  * - ここはそれらの接続と UI イベントのハンドリングだけを行う
  */
 import './styles.css';
-import { api, subscribeEvents } from './modules/api.js';
 import { BookmarkManager } from './modules/BookmarkManager.js';
 import { DiagramLod } from './modules/DiagramLod.js';
 import { MermaidRenderer, MermaidRenderError, warmupMermaid } from './modules/MermaidRenderer.js';
 import { PinLayer } from './modules/PinLayer.js';
 import { ViewportController } from './modules/ViewportController.js';
+import type { BookmarkRepository } from './modules/workspace/BookmarkRepository.js';
+import { FileWatcher } from './modules/workspace/FileWatcher.js';
+import {
+  clearLastWorkspace,
+  loadLastWorkspace,
+  saveLastWorkspace,
+} from './modules/workspace/handle-store.js';
+import { hasPermission, isFileSystemAccessSupported } from './modules/workspace/permissions.js';
+import { NoMermaidBlockError, readDiagramFile, pinsNameFor } from './modules/workspace/source.js';
+import type { SourceSnapshot } from './modules/workspace/source.js';
+import { Workspace } from './modules/workspace/Workspace.js';
 import { BookmarkList } from './ui/BookmarkList.js';
+import { FileList } from './ui/FileList.js';
 import { icon } from './ui/icons.js';
-import type { Pin, ServerEvent } from '../shared/types.js';
+import type { Pin } from '../shared/types.js';
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -24,8 +40,10 @@ function element<T extends HTMLElement>(id: string): T {
 }
 
 const dom = {
-  app: document.querySelector<HTMLElement>('.app')!,
+  app: element('app'),
   sidebar: element('sidebar'),
+  fileList: element('fileList'),
+  changeFolder: element<HTMLButtonElement>('changeFolder'),
   pinList: element('pinList'),
   pinCount: element('pinCount'),
   fileName: element('fileName'),
@@ -43,6 +61,13 @@ const dom = {
   fitWidth: element<HTMLButtonElement>('fitWidth'),
   fit: element<HTMLButtonElement>('fit'),
   banner: element('banner'),
+  startScreen: element('startScreen'),
+  openFolder: element<HTMLButtonElement>('openFolder'),
+  reopenLast: element<HTMLButtonElement>('reopenLast'),
+  lastFolderName: element('lastFolderName'),
+  startError: element('startError'),
+  unsupported: element('unsupported'),
+  dropZone: element('dropZone'),
 };
 
 const renderer = new MermaidRenderer();
@@ -72,7 +97,13 @@ const pinLayer = new PinLayer({
 });
 
 const bookmarks = new BookmarkManager({
-  store: { save: async (pins) => (await api.savePins(pins)).pins },
+  // 保存先は選択中のファイルに追従するため、都度 state を見て委譲する
+  store: {
+    save: async (pins) => {
+      if (!state.repository) return [...pins];
+      return (await state.repository.save(pins)).pins;
+    },
+  },
   onChange: (pins) => {
     pinLayer.setPins(pins);
     bookmarkList.setPins(pins);
@@ -100,6 +131,23 @@ const bookmarkList = new BookmarkList(dom.pinList, dom.pinCount, {
   },
 });
 
+const fileList = new FileList(dom.fileList, {
+  onSelect: (name) => void selectFile(name),
+});
+
+const watcher = new FileWatcher({
+  onChange: (snapshot) => void applyExternalChange(snapshot),
+  onMissing: () =>
+    showBanner('ファイルが見つかりません。直前の表示を維持しています。', 'warn', { sticky: true }),
+  onError: (error) => {
+    const message =
+      error instanceof NoMermaidBlockError
+        ? 'Markdown 内の mermaid ブロックが見つかりません。直前の表示を維持しています。'
+        : `ファイルの読み込みに失敗しました: ${error.message}`;
+    showBanner(message, 'warn', { sticky: true });
+  },
+});
+
 // ------------------------------------------------------------------ 状態
 
 const state = {
@@ -108,6 +156,9 @@ const state = {
   renderedSource: '',
   placing: false,
   bannerTimer: 0 as ReturnType<typeof setTimeout> | 0,
+  workspace: undefined as Workspace | undefined,
+  fileName: '' as string,
+  repository: undefined as BookmarkRepository | undefined,
 };
 
 let activePinId: string | undefined;
@@ -264,6 +315,171 @@ function clearBanner(): void {
   dom.banner.replaceChildren();
 }
 
+function showStartError(message: string): void {
+  dom.startError.textContent = message;
+  dom.startError.hidden = false;
+}
+
+function clearStartError(): void {
+  dom.startError.hidden = true;
+  dom.startError.textContent = '';
+}
+
+// ------------------------------------------------------------------ ファイル
+
+/** フォルダを開く（権限確認 → ファイル一覧 → 1 件目を表示）。 */
+async function openWorkspace(
+  workspace: Workspace,
+  options: { preferFile?: string } = {},
+): Promise<void> {
+  clearStartError();
+
+  if (!(await workspace.ensurePermission('readwrite'))) {
+    showStartError('フォルダへのアクセスが許可されませんでした。もう一度お試しください。');
+    return;
+  }
+
+  let files: string[];
+  try {
+    files = await workspace.listDiagrams();
+  } catch (error) {
+    showStartError(`フォルダを読めませんでした: ${(error as Error).message}`);
+    return;
+  }
+
+  if (files.length === 0) {
+    showStartError(
+      `${workspace.name} に .mmd / .mermaid / .md がありません。別のフォルダを選んでください。`,
+    );
+    return;
+  }
+
+  state.workspace = workspace;
+  await saveLastWorkspace(workspace.dir);
+
+  dom.startScreen.hidden = true;
+  dom.app.hidden = false;
+
+  const preferred = options.preferFile && files.includes(options.preferFile)
+    ? options.preferFile
+    : (files[0] as string);
+  fileList.setFiles(files, preferred);
+  await selectFile(preferred);
+}
+
+/** 表示するファイルを切り替える。 */
+async function selectFile(name: string): Promise<void> {
+  const workspace = state.workspace;
+  if (!workspace) return;
+
+  // 直前のファイルへの保存を取りこぼさないよう、切り替え前に書き切る
+  await bookmarks.flush();
+  watcher.stop();
+
+  state.fileName = name;
+  fileList.setSelected(name);
+  document.title = `${name} — mmd-view`;
+  dom.fileName.textContent = `${workspace.name}/${name}`;
+  dom.fileName.title = `ピン: ${pinsNameFor(name)}`;
+  setActivePin(undefined);
+
+  let handle: FileSystemFileHandle;
+  let snapshot: SourceSnapshot;
+  try {
+    handle = await workspace.getFileHandle(name);
+    snapshot = await readDiagramFile(handle);
+  } catch (error) {
+    state.repository = undefined;
+    bookmarks.hydrate([]);
+    dom.svgHost.replaceChildren();
+    const message =
+      error instanceof NoMermaidBlockError
+        ? `${name} に mermaid のコードブロックがありません。`
+        : `${name} を読めませんでした: ${(error as Error).message}`;
+    showBanner(message, 'error', { sticky: true });
+    return;
+  }
+
+  state.hash = snapshot.hash;
+  state.repository = workspace.repositoryFor(name);
+
+  const pinFile = await state.repository.load();
+  bookmarks.hydrate(pinFile.pins as Pin[]);
+
+  // シーケンス図は縦長になりがちで、全体表示では何も読めない。
+  // 初期表示は「幅を合わせて先頭から」にする。
+  const result = await renderSource(snapshot.source, { keepView: false, initial: 'fit-width' });
+  syncStaleFlags();
+  if (result === 'failed') {
+    showBanner('Mermaid の構文エラーがあります。修正すると自動で再描画します。', 'error', {
+      sticky: true,
+    });
+  } else if (snapshot.markdown && snapshot.markdown.blockCount > 1) {
+    // どのブロックを表示しているかはユーザーから見て分からないので明示する
+    showBanner(
+      `Markdown 内の mermaid ブロック ${snapshot.markdown.blockCount} 個のうち、先頭を表示しています。`,
+      'info',
+    );
+  }
+
+  watcher.watch(handle, snapshot);
+  void saveLastWorkspace(workspace.dir, name);
+}
+
+/** 外部エディタ・AI エージェントによる変更を反映する。 */
+async function applyExternalChange(snapshot: SourceSnapshot): Promise<void> {
+  if (snapshot.source === state.renderedSource) return;
+  state.hash = snapshot.hash;
+  // 表示中心と倍率を維持したまま再描画する
+  const result = await renderSource(snapshot.source, { keepView: true });
+  // 失敗時のエラーバナーを上書きしないよう、成功したときだけ通知する
+  if (result !== 'rendered') return;
+  syncStaleFlags();
+  showBanner('ファイルの変更を検知して再描画しました。', 'info');
+}
+
+function syncStaleFlags(): void {
+  pinLayer.setCurrentSourceHash(state.hash);
+  bookmarkList.setCurrentSourceHash(state.hash);
+}
+
+/** フォルダ選択ダイアログ。 */
+async function pickWorkspace(startIn?: FileSystemHandle): Promise<void> {
+  try {
+    const workspace = await Workspace.pick(startIn ? { startIn } : {});
+    if (!workspace) return; // キャンセル
+    await openWorkspace(workspace);
+  } catch (error) {
+    showStartError(`フォルダを開けませんでした: ${(error as Error).message}`);
+  }
+}
+
+/** ドロップされたフォルダ／ファイルを開く。 */
+async function openDropped(transfer: DataTransfer): Promise<void> {
+  const dropped = await Workspace.fromDataTransfer(transfer);
+  if (!dropped) {
+    showStartError('フォルダ、または .mmd / .md ファイルをドロップしてください。');
+    return;
+  }
+
+  if (dropped.kind === 'directory') {
+    await openWorkspace(new Workspace(dropped.dir));
+    return;
+  }
+
+  // ファイル単体ではピンの保存先（同じフォルダ）に書き込めないため、
+  // そのファイルのある場所を起点にフォルダ選択を出す。
+  showStartError(
+    `${dropped.file.name} の入っているフォルダを選んでください（ピンを同じ場所に保存するため）。`,
+  );
+  const workspace = await Workspace.pick({ startIn: dropped.file });
+  if (!workspace) return;
+  const name = (await workspace.findEntryName(dropped.file)) ?? dropped.file.name;
+  await openWorkspace(workspace, { preferFile: name });
+}
+
+// ------------------------------------------------------------------ 起動
+
 function bindUi(): void {
   dom.toggleSidebar.append(icon('panelLeftClose', 16));
   dom.togglePins.append(icon('eye', 16));
@@ -272,6 +488,8 @@ function bindUi(): void {
   dom.fitWidth.append(icon('fitWidth', 16));
   dom.fit.append(icon('expand', 16));
   dom.addPin.prepend(icon('plus', 15));
+  dom.changeFolder.prepend(icon('folder', 14));
+  dom.openFolder.prepend(icon('folder', 16));
 
   dom.toggleSidebar.addEventListener('click', () => toggleSidebar());
   dom.togglePins.addEventListener('click', togglePins);
@@ -285,6 +503,9 @@ function bindUi(): void {
   dom.zoomLevel.addEventListener('click', () =>
     void viewport.setState({ ...viewport.getState(), scale: 1 }, { animate: true }),
   );
+
+  dom.openFolder.addEventListener('click', () => void pickWorkspace());
+  dom.changeFolder.addEventListener('click', () => void pickWorkspace());
 
   // 図を操作したらキーボード操作も受けられるようにフォーカスを移す。
   // 起動時に focus() すると :focus-visible のリングが出てしまうため、
@@ -326,95 +547,97 @@ function bindUi(): void {
   window.addEventListener('beforeunload', () => {
     void bookmarks.flush();
   });
+
+  bindDragAndDrop();
+}
+
+/** ウィンドウ全体でフォルダのドロップを受ける。 */
+function bindDragAndDrop(): void {
+  let depth = 0;
+
+  const show = (visible: boolean): void => {
+    dom.dropZone.hidden = !visible;
+  };
+
+  window.addEventListener('dragenter', (event) => {
+    if (!hasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    depth += 1;
+    show(true);
+  });
+
+  window.addEventListener('dragover', (event) => {
+    if (!hasFiles(event.dataTransfer)) return;
+    // ここで preventDefault しないと、ブラウザがそのファイルを開いてしまう
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  });
+
+  window.addEventListener('dragleave', () => {
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) show(false);
+  });
+
+  window.addEventListener('drop', (event) => {
+    if (!hasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    depth = 0;
+    show(false);
+    const transfer = event.dataTransfer;
+    if (transfer) void openDropped(transfer);
+  });
+}
+
+function hasFiles(transfer: DataTransfer | null): boolean {
+  return Boolean(transfer && Array.from(transfer.types).includes('Files'));
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el) return false;
-  return (
-    el.tagName === 'INPUT' ||
-    el.tagName === 'TEXTAREA' ||
-    el.isContentEditable === true
-  );
-}
-
-// ------------------------------------------------------------------ 起動
-
-/** サーバーからの通知を処理する。 */
-function handleServerEvent(event: ServerEvent): void {
-  switch (event.type) {
-    case 'source-changed':
-      void reloadSource(event.hash);
-      break;
-    case 'source-missing':
-      showBanner('Mermaid ファイルが見つかりません。直前の表示を維持しています。', 'warn', {
-        sticky: true,
-      });
-      break;
-    default:
-      break;
-  }
-}
-
-async function reloadSource(hash: string): Promise<void> {
-  try {
-    const payload = await api.getSource();
-    if (payload.source === state.renderedSource) return;
-    state.hash = payload.hash || hash;
-    // 表示中心と倍率を維持したまま再描画する
-    const result = await renderSource(payload.source, { keepView: true });
-    // 失敗時のエラーバナーを上書きしないよう、成功したときだけ通知する
-    if (result !== 'rendered') return;
-    syncStaleFlags();
-    showBanner('ファイルの変更を検知して再描画しました。', 'info');
-  } catch (error) {
-    showBanner(`再読み込みに失敗しました: ${(error as Error).message}`, 'error');
-  }
-}
-
-function syncStaleFlags(): void {
-  pinLayer.setCurrentSourceHash(state.hash);
-  bookmarkList.setCurrentSourceHash(state.hash);
+  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable === true;
 }
 
 async function boot(): Promise<void> {
   bindUi();
   toggleSidebar(true);
 
-  // Mermaid のチャンク先読みと初期データ取得を並行させる
-  const warmup = warmupMermaid();
-
-  try {
-    const payload = await api.getState();
-    await warmup;
-    state.hash = payload.hash;
-    document.title = `${payload.file.name} — mmd-view`;
-    dom.fileName.textContent = payload.file.name;
-    dom.fileName.title = `ピン: ${payload.file.pinsName}`;
-
-    bookmarks.hydrate(payload.pins as Pin[]);
-    // シーケンス図は縦長になりがちで、全体表示では何も読めない。
-    // 初期表示は「幅を合わせて先頭から」にする。
-    const result = await renderSource(payload.source, { keepView: false, initial: 'fit-width' });
-    syncStaleFlags();
-    if (result === 'failed') {
-      // 初回描画が失敗した場合は図が無い状態なので、修正を促す表示のまま待機する
-      showBanner(
-        'Mermaid ファイルに構文エラーがあります。修正すると自動で再描画します。',
-        'error',
-        { sticky: true },
-      );
-    }
-  } catch (error) {
-    showBanner(`初期化に失敗しました: ${(error as Error).message}`, 'error', { sticky: true });
+  if (!isFileSystemAccessSupported()) {
+    dom.unsupported.hidden = false;
+    dom.openFolder.disabled = true;
     return;
   }
 
-  subscribeEvents(handleServerEvent, (connected) => {
-    dom.app.classList.toggle('is-disconnected', !connected);
-  });
-
+  // Mermaid のチャンク先読みは、ユーザーがフォルダを選んでいる間に済ませておく
+  void warmupMermaid();
   exposeTestHooks();
+
+  const last = await loadLastWorkspace();
+  if (last) {
+    // 権限が残っていれば自動で開く。残っていなければ 1 クリックで再取得する
+    // （requestPermission はユーザー操作中にしか呼べないため）。
+    if (await hasPermission(last.dir, 'readwrite')) {
+      await openWorkspace(new Workspace(last.dir), {
+        ...(last.fileName ? { preferFile: last.fileName } : {}),
+      });
+    } else {
+      dom.lastFolderName.textContent = last.dir.name;
+      dom.reopenLast.hidden = false;
+      dom.reopenLast.addEventListener('click', () => {
+        void (async () => {
+          const workspace = new Workspace(last.dir);
+          if (!(await workspace.ensurePermission('readwrite'))) {
+            showStartError('アクセスが許可されませんでした。');
+            await clearLastWorkspace();
+            return;
+          }
+          await openWorkspace(workspace, {
+            ...(last.fileName ? { preferFile: last.fileName } : {}),
+          });
+        })();
+      });
+    }
+  }
 }
 
 /**
@@ -432,8 +655,11 @@ function exposeTestHooks(): void {
       getSourceHash: () => state.hash,
       getLabelsHidden: () => lod.labelsHidden,
       getReadableScale: () => lod.readableScale,
+      getFileName: () => state.fileName,
       clientToSvg: (x: number, y: number) => viewport.clientToSvgExact({ x, y }),
       svgToClient: (x: number, y: number) => viewport.svgToClient({ x, y }),
+      checkForChanges: () => watcher.check(),
+      flushPins: () => bookmarks.flush(),
     }),
     writable: false,
     configurable: false,

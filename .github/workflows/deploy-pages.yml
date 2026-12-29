@@ -1,0 +1,61 @@
+# ビルドした静的サイト（dist/）を GitHub Pages へ公開する。
+#
+# このアプリはサーバーを持たないため、Pages に置くだけで動作する。
+# ただし File System Access API は Chromium 系かつ安全なコンテキストでのみ動くので、
+# Pages（https）での配信が前提になる。
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  # 手動実行も可能にする
+  workflow_dispatch:
+
+# GITHUB_TOKEN に Pages への書き込みを許可する
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 公開は 1 本ずつ。進行中のものはキャンセルせず完了させる
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # 壊れたものを公開しないよう、型チェックとユニットテストを通す
+      - run: npm run typecheck
+      - run: npm test
+
+      - run: npm run build
+
+      - uses: actions/configure-pages@v6
+        with:
+          # リポジトリ設定で Pages を有効化していなくても自動で有効にする
+          enablement: true
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

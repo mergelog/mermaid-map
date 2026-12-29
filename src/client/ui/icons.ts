@@ -6,6 +6,8 @@ import {
   Check,
   createElement,
   Crosshair,
+  FileCode2,
+  FolderOpen,
   Expand,
   Eye,
   EyeOff,
@@ -26,6 +28,8 @@ import {
 const ICONS = {
   check: Check,
   crosshair: Crosshair,
+  file: FileCode2,
+  folder: FolderOpen,
   expand: Expand,
   eye: Eye,
   eyeOff: EyeOff,

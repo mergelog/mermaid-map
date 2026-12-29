@@ -29,10 +29,13 @@ test('初期描画で SVG が表示され、全体表示になる', async ({ pag
   expect(viewBox.y + viewBox.height).toBeGreaterThanOrEqual(content.y + content.height);
 });
 
-test('ファイル名がタイトルとフッターに出る', async ({ page, app }) => {
+test('フォルダ名とファイル名がタイトル・左ペインに出る', async ({ page, app }) => {
   await openApp(page, app);
   await expect(page).toHaveTitle(/diagram\.mmd/);
-  await expect(page.locator('#fileName')).toHaveText('diagram.mmd');
+  await expect(page.locator('#fileName')).toHaveText(`${app.dirName}/diagram.mmd`);
+  await expect(page.locator('#fileName')).toHaveAttribute('title', /diagram\.mmd\.pins\.json/);
+  // ファイル一覧に出ていて、選択状態になっている
+  await expect(page.locator('.file-item.is-active')).toHaveText('diagram.mmd');
 });
 
 test('拡大率が表示され、操作に追従する', async ({ page, app }) => {
@@ -94,15 +97,31 @@ test('左ペインを表示・非表示できる', async ({ page, app }) => {
   await expect(sidebar).toBeVisible();
 });
 
-test('セキュリティヘッダと CSP が効いている', async ({ page, app }) => {
-  const response = await page.goto(app.url);
-  const headers = response!.headers();
-  expect(headers['content-security-policy']).toContain("default-src 'none'");
-  expect(headers['x-content-type-options']).toBe('nosniff');
-
+test('CSP が効いていて、外部への通信が無い', async ({ page, app }) => {
   const errors: string[] = [];
+  const external: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  page.on('request', (request) => {
+    if (!request.url().startsWith('http://127.0.0.1:')) external.push(request.url());
+  });
+
   await openApp(page, app);
+
+  // CSP は meta で宣言している（静的ホスティングではヘッダを付けられないため）
+  const csp = await page
+    .locator('meta[http-equiv="Content-Security-Policy"]')
+    .getAttribute('content');
+  expect(csp).toContain("default-src 'none'");
+  // 外部送信を禁止していること自体を CSP で保証する
+  expect(csp).toContain("connect-src 'none'");
+  expect(csp).toContain("object-src 'none'");
+
+  // 図を操作しても外部へは一切出ていかない
+  await page.mouse.move(700, 400);
+  await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(200);
+
+  expect(external).toEqual([]);
   expect(errors).toEqual([]);
 });
 

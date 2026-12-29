@@ -195,7 +195,8 @@ test('JSON に保存され、再読み込みで復元される', async ({ page, 
 });
 
 test('事前に置かれたピン JSON を起動時に読み込む', async ({ page, startApp }) => {
-  const app = await startApp();
+  // フォルダを開く前に、外部ツールが書いた想定のピン JSON を置いておく
+  const app = await startApp({ open: false });
   await app.writePins([
     {
       id: 'p-preset',
@@ -211,7 +212,7 @@ test('事前に置かれたピン JSON を起動時に読み込む', async ({ pa
     },
   ]);
 
-  await openApp(page, app);
+  await app.open();
   await expect(page.locator('.bookmark__name')).toHaveText('事前登録ピン');
   await expect(page.locator('.bookmark__memo')).toHaveText('外部ツールが書いた想定');
 });

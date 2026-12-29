@@ -1,5 +1,5 @@
 /**
- * クライアント／サーバーで共有する型定義。
+ * モジュール間で共有する型定義。
  * ここには DOM / Node いずれの API にも依存しないものだけを置く。
  */
 
@@ -54,38 +54,12 @@ export interface Pin {
   sourceHash: string;
 }
 
-/** `*.mmd.pins.json` の中身。 */
+/** `<ファイル名>.pins.json` の中身。 */
 export interface PinFile {
   version: 1;
-  /** 対象 Mermaid ファイル名（basename のみ。移動しても壊れないようにするため）。 */
+  /** 対象ファイル名（basename のみ。移動しても壊れないようにするため）。 */
   target: string;
   pins: Pin[];
 }
-
-/** `GET /api/state` のレスポンス。 */
-export interface StatePayload {
-  file: {
-    name: string;
-    pinsName: string;
-  };
-  source: string;
-  hash: string;
-  mtimeMs: number;
-  pins: Pin[];
-}
-
-/** `GET /api/source` のレスポンス。 */
-export interface SourcePayload {
-  source: string;
-  hash: string;
-  mtimeMs: number;
-}
-
-/** SSE でサーバーからクライアントへ送るイベント。 */
-export type ServerEvent =
-  | { type: 'hello'; hash: string; mtimeMs: number }
-  | { type: 'source-changed'; hash: string; mtimeMs: number }
-  | { type: 'source-missing' }
-  | { type: 'ping' };
 
 export const PIN_FILE_VERSION = 1 as const;

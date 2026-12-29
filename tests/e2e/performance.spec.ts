@@ -5,7 +5,7 @@
  * 初期描画時間・パン / ズーム時の応答性・JS ヒープ使用量を実測する。
  * 計測値はコンソールに出力し、README に記載する根拠とする。
  */
-import { expect, openApp, test } from './fixtures.js';
+import { expect, test } from './fixtures.js';
 import { createSource } from '../../scripts/generate-samples.js';
 
 interface Metrics {
@@ -63,11 +63,12 @@ async function measureFrames(
 for (const messages of [100, 500, 1000]) {
   test(`${messages} メッセージのシーケンス図を快適に操作できる`, async ({ page, startApp }) => {
     const source = createSource(messages);
-    const app = await startApp({ source, fileName: `perf-${messages}.mmd` });
+    const app = await startApp({ source, fileName: `perf-${messages}.mmd`, open: false });
 
-    // 初期描画時間：ページ遷移開始から viewBox が入るまで
+    // 初期描画時間：フォルダを開いてから viewBox が入るまで
+    // （ファイル読み込み + Mermaid のパース・レイアウト・描画を含む）
     const startedAt = Date.now();
-    await openApp(page, app);
+    await app.open();
     const initialRenderMs = Date.now() - startedAt;
 
     const info = await page.evaluate(() => ({
