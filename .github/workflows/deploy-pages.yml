@@ -41,10 +41,9 @@ jobs:
 
       - run: npm run build
 
+      # Pages はリポジトリ設定で有効化しておく（Settings > Pages > Source: GitHub Actions）。
+      # enablement: true による自動有効化は、既定の GITHUB_TOKEN では権限不足で失敗する。
       - uses: actions/configure-pages@v6
-        with:
-          # リポジトリ設定で Pages を有効化していなくても自動で有効にする
-          enablement: true
 
       - uses: actions/upload-pages-artifact@v5
         with:
