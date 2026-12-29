@@ -324,7 +324,8 @@ Mermaid 13 の `auto` は `prefers-color-scheme: dark` のとき文字色を明�
 | 外部読み込みなし | `default-src 'none'` + `script-src 'self'`。CDN も外部フォントも使わない |
 | 安全な Mermaid 設定 | `securityLevel: 'stricter'`（相対リンクのみ許可、クリックコールバック無効） |
 | SVG の XSS 防止 | Mermaid の出力に加え、多層防御として `script`/`iframe`/`on*` 属性／危険なスキームの `href` を除去 |
-| ピン・ファイル名の XSS 防止 | 常に `textContent` で設定（`innerHTML` を使わない）。保存前に型・長さ・制御文字を正規化 |
+| ピン・ファイル名の XSS 防止 | 常に `textContent` で設定（`innerHTML` を使わない）。保存前に型・長さ・制御文字を正規化。ショートカット HTML に埋め込む文字列はエスケープ |
+| 受け取ったファイル名の検証 | URL のハッシュから来たファイル名は、フォルダ内の図の一覧に無ければ開かない |
 | 書き込み範囲の限定 | 書くのは `<ファイル名>.pins.json`、壊れた JSON の退避コピー、ユーザーが明示的に作成した `<ファイル名>.open.html` だけ。図のファイルは書き換えない |
 | リンクに機密を載せない | フォルダ ID とファイル名はクエリではなく**ハッシュ**に置く。ハッシュはサーバーへ送信されないため、ホスティング側のログに残らない |
 
@@ -514,8 +515,8 @@ npm run typecheck   # 型チェック
 ### 結果
 
 ```
-ユニットテスト  144 passed (12 files)
-E2E テスト       53 passed (7 files)
+ユニットテスト  146 passed (12 files)
+E2E テスト       59 passed (8 files)
 ```
 
 ### ローカルファイルをどうテストしているか
@@ -556,6 +557,8 @@ OPFS のハンドルは本物の `FileSystemDirectoryHandle` / `FileSystemFileHa
 | セキュリティ（CSP / 外部通信ゼロ / XSS） | `rendering.spec.ts`, `pins.spec.ts` |
 | JSON 破損・不正入力への耐性 | `pin-schema.test.ts`, `workspace-BookmarkRepository.test.ts` |
 | 権限・ドロップの取り扱い | `workspace-Workspace.test.ts` |
+| 取り違え防止（ファイルごとのピン・監視対象・切り替えの交錯） | `guards.spec.ts`, `workspace-FileWatcher.test.ts` |
+| 不正な入力（フォルダ外のファイル名・壊れた JSON・ファイル名の HTML） | `guards.spec.ts` |
 
 ---
 

@@ -73,6 +73,7 @@ export class FileWatcher {
     this.running = true;
     try {
       const file = await handle.getFile();
+      if (this.isStale(handle)) return;
       if (this.missing) this.missing = false;
 
       const stamp = stampOf(file.lastModified, file.size);
@@ -80,10 +81,14 @@ export class FileWatcher {
       this.knownStamp = stamp;
 
       const snapshot = await readDiagramFile(handle);
+      // 読んでいる間に stop() / watch() で対象が変わっていたら、結果は捨てる。
+      // 捨てないと、切り替え前のファイルの内容が新しい表示に流れ込む。
+      if (this.isStale(handle)) return;
       if (snapshot.hash === this.knownHash) return; // 内容は変わっていない
       this.knownHash = snapshot.hash;
       this.options.onChange(snapshot);
     } catch (error) {
+      if (this.isStale(handle)) return;
       if (isNotFound(error)) {
         // 置き換え途中の可能性があるため、消えたことだけ 1 度通知して監視は続ける
         if (!this.missing) {
@@ -96,6 +101,11 @@ export class FileWatcher {
     } finally {
       this.running = false;
     }
+  }
+
+  /** 読み取りを始めたときの対象から差し替わっているか。 */
+  private isStale(handle: FileSystemFileHandle): boolean {
+    return this.handle !== handle;
   }
 }
 

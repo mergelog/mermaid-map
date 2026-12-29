@@ -111,6 +111,57 @@ it('mermaid ブロックが消えた .md はエラーとして通知し、再描
   expect(errors[0]?.name).toBe('NoMermaidBlockError');
 });
 
+it('読み取り中に stop() されたら、古い結果は届けない', async () => {
+  watcher.watch(asFile(handle), snapshot);
+  handle.setContent(CHANGED);
+
+  // getFile を止めて「読み取り中」を作る
+  let release = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const real = handle.getFile.bind(handle);
+  vi.spyOn(handle, 'getFile').mockImplementation(async () => {
+    await gate;
+    return real();
+  });
+
+  const pending = watcher.check();
+  watcher.stop();
+  release();
+  await pending;
+
+  expect(changes).toEqual([]);
+});
+
+it('読み取り中に別のファイルへ切り替わったら、古い結果は届けない', async () => {
+  watcher.watch(asFile(handle), snapshot);
+  handle.setContent(CHANGED);
+
+  let release = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const real = handle.getFile.bind(handle);
+  vi.spyOn(handle, 'getFile').mockImplementation(async () => {
+    await gate;
+    return real();
+  });
+
+  const pending = watcher.check();
+
+  // 読み取り中にユーザーが別のファイルを開いた
+  const other = new FakeFileHandle('other.mmd', 'sequenceDiagram\n    C->>D: other\n', 5_000);
+  const otherSnapshot = await readDiagramFile(asFile(other));
+  watcher.watch(asFile(other), otherSnapshot);
+
+  release();
+  await pending;
+
+  // 切り替え前のファイルの内容が流れ込まない
+  expect(changes).toEqual([]);
+});
+
 it('stop() でポーリングもイベント購読も止まる', async () => {
   const removeListener = vi.spyOn(document, 'removeEventListener');
   watcher.watch(asFile(handle), snapshot);

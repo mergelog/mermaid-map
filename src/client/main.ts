@@ -166,11 +166,30 @@ const state = {
   bannerTimer: 0 as ReturnType<typeof setTimeout> | 0,
   workspace: undefined as Workspace | undefined,
   workspaceId: '' as string,
+  /** 開いているフォルダ内の図ファイル一覧（受け取った名前の検証に使う）。 */
+  files: [] as readonly string[],
   fileName: '' as string,
   repository: undefined as BookmarkRepository | undefined,
 };
 
 let activePinId: string | undefined;
+
+/**
+ * フォルダ・ファイルの切り替えトークン。
+ *
+ * 切り替えは複数の await をまたぐため、素早く切り替えると処理が交錯する。
+ * トークンが最新でなくなった時点で打ち切り、
+ * 「古いファイルのピンを新しいファイルの JSON へ保存する」といった取り違えを防ぐ。
+ */
+let selectionToken = 0;
+
+function nextSelection(): number {
+  return ++selectionToken;
+}
+
+function isCurrentSelection(token: number): boolean {
+  return token === selectionToken;
+}
 
 // ------------------------------------------------------------------ 描画
 
@@ -341,12 +360,14 @@ async function openWorkspace(
   workspace: Workspace,
   options: { preferFile?: string } = {},
 ): Promise<void> {
+  const token = nextSelection();
   clearStartError();
 
   if (!(await workspace.ensurePermission('readwrite'))) {
     showStartError('フォルダへのアクセスが許可されませんでした。もう一度お試しください。');
     return;
   }
+  if (!isCurrentSelection(token)) return;
 
   let files: string[];
   try {
@@ -355,6 +376,7 @@ async function openWorkspace(
     showStartError(`フォルダを読めませんでした: ${(error as Error).message}`);
     return;
   }
+  if (!isCurrentSelection(token)) return;
 
   if (files.length === 0) {
     showStartError(
@@ -364,7 +386,9 @@ async function openWorkspace(
   }
 
   state.workspace = workspace;
+  state.files = files;
   state.workspaceId = await rememberWorkspace(workspace.dir);
+  if (!isCurrentSelection(token)) return;
 
   dom.startScreen.hidden = true;
   dom.app.hidden = false;
@@ -376,13 +400,25 @@ async function openWorkspace(
   await selectFile(preferred);
 }
 
-/** 表示するファイルを切り替える。 */
+/**
+ * 表示するファイルを切り替える。
+ *
+ * フォルダ内に実在する図ファイルしか受け付けない。
+ * 名前はファイル一覧だけでなく URL のハッシュからも来るため、ここで必ず検証する。
+ */
 async function selectFile(name: string): Promise<void> {
   const workspace = state.workspace;
   if (!workspace) return;
+  if (!state.files.includes(name)) {
+    showBanner(`${name} はこのフォルダにありません。`, 'warn');
+    return;
+  }
+
+  const token = nextSelection();
 
   // 直前のファイルへの保存を取りこぼさないよう、切り替え前に書き切る
   await bookmarks.flush();
+  if (!isCurrentSelection(token)) return;
   watcher.stop();
 
   state.fileName = name;
@@ -398,6 +434,7 @@ async function selectFile(name: string): Promise<void> {
     handle = await workspace.getFileHandle(name);
     snapshot = await readDiagramFile(handle);
   } catch (error) {
+    if (!isCurrentSelection(token)) return;
     state.repository = undefined;
     bookmarks.hydrate([]);
     dom.svgHost.replaceChildren();
@@ -409,15 +446,19 @@ async function selectFile(name: string): Promise<void> {
     return;
   }
 
+  if (!isCurrentSelection(token)) return;
   state.hash = snapshot.hash;
-  state.repository = workspace.repositoryFor(name);
+  const repository = workspace.repositoryFor(name);
+  state.repository = repository;
 
-  const pinFile = await state.repository.load();
+  const pinFile = await repository.load();
+  if (!isCurrentSelection(token)) return;
   bookmarks.hydrate(pinFile.pins as Pin[]);
 
   // シーケンス図は縦長になりがちで、全体表示では何も読めない。
   // 初期表示は「幅を合わせて先頭から」にする。
   const result = await renderSource(snapshot.source, { keepView: false, initial: 'fit-width' });
+  if (!isCurrentSelection(token)) return;
   syncStaleFlags();
   if (result === 'failed') {
     showBanner('Mermaid の構文エラーがあります。修正すると自動で再描画します。', 'error', {
@@ -501,7 +542,8 @@ function currentShortcutTarget(): ShortcutTarget {
 /** 現在のファイルを開くショートカットを、同じフォルダに書き出す。 */
 async function createShortcut(): Promise<void> {
   const workspace = state.workspace;
-  if (!workspace || !state.fileName) return;
+  // 読み込みに失敗したファイル（repository 未設定）には作らせない
+  if (!workspace || !state.fileName || !state.repository) return;
   try {
     const name = await workspace.writeShortcut(currentShortcutTarget(), state.fileName);
     showBanner(`${name} を作成しました。ダブルクリックでこの図を開けます。`, 'info');
@@ -728,7 +770,8 @@ async function boot(): Promise<void> {
 function offerReopen(workspace: Workspace, folderName: string, preferFile?: string): void {
   dom.lastFolderName.textContent = folderName;
   dom.reopenLast.hidden = false;
-  dom.reopenLast.addEventListener('click', () => {
+  // 起動時と hashchange の両方から呼ばれうるので、addEventListener だと二重に登録される
+  dom.reopenLast.onclick = () => {
     void (async () => {
       if (!(await workspace.ensurePermission('readwrite'))) {
         showStartError('アクセスが許可されませんでした。');
@@ -737,7 +780,7 @@ function offerReopen(workspace: Workspace, folderName: string, preferFile?: stri
       }
       await openWorkspace(workspace, { ...(preferFile ? { preferFile } : {}) });
     })();
-  });
+  };
 }
 
 /**
