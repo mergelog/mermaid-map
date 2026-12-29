@@ -124,14 +124,13 @@ it('stop() でポーリングもイベント購読も止まる', async () => {
 });
 
 it('一定間隔で自動的に確認する', async () => {
-  vi.useFakeTimers();
-  try {
-    watcher.watch(asFile(handle), snapshot);
-    handle.setContent(CHANGED);
+  // 偽タイマーは使わない。check() の中では Web Crypto のハッシュ計算と
+  // Blob の読み取りという、偽タイマーでは消化できない非同期処理が走るため、
+  // タイマーを進めただけでは完了を待ち切れず不安定になる（CI で実際に落ちた）。
+  // 実タイマーの短い間隔（beforeEach で 10ms）で動かし、結果が届くまで待つ。
+  watcher.watch(asFile(handle), snapshot);
+  handle.setContent(CHANGED);
 
-    await vi.advanceTimersByTimeAsync(40);
-    expect(changes).toHaveLength(1);
-  } finally {
-    vi.useRealTimers();
-  }
+  await expect.poll(() => changes.length, { timeout: 5_000, interval: 10 }).toBe(1);
+  expect(changes[0]?.source).toBe(CHANGED);
 });
