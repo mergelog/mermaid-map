@@ -47,7 +47,11 @@ export default defineConfig({
     outDir: fileURLToPath(new URL('./dist', import.meta.url)),
     emptyOutDir: true,
     target: 'es2022',
-    sourcemap: true,
+    // ソースマップは出さない。
+    // DevTools が *.js.map を取得しようとすると connect-src 'none' に弾かれ、
+    // チャンクの数だけコンソールに CSP 違反が並ぶため（動作には影響しないがノイズになる）。
+    // 公開物のサイズも 14MB → 2.6MB に減る。デバッグは npm run dev 側で行う。
+    sourcemap: false,
     chunkSizeWarningLimit: 4096,
     // Chromium 限定のため modulepreload のポリフィル（インラインスクリプト）は不要。
     // CSP の script-src 'self' を 'unsafe-inline' なしで通すためにも外す。
