@@ -516,7 +516,7 @@ npm run typecheck   # 型チェック
 
 ```
 ユニットテスト  146 passed (12 files)
-E2E テスト       59 passed (8 files)
+E2E テスト       61 passed (8 files)
 ```
 
 ### ローカルファイルをどうテストしているか
@@ -549,6 +549,7 @@ OPFS のハンドルは本物の `FileSystemDirectoryHandle` / `FileSystemFileHa
 | JSON への永続化と再読み込み時の復元 | `pins.spec.ts`, `workspace-BookmarkRepository.test.ts` |
 | フォルダを開く・ファイルを切り替える | `markdown.spec.ts`, `workspace-Workspace.test.ts` |
 | ショートカットの作成とリンクからの復元 | `shortcut.spec.ts`, `workspace-shortcut.test.ts` |
+| フォルダ ID の安定性（開き直しても変わらない）と旧形式からの移行 | `shortcut.spec.ts` |
 | ウィンドウサイズ変更時の表示制御 | `viewport.spec.ts`, `pins.spec.ts`, `ViewportController.test.ts` |
 | ファイル変更時の自動再描画 | `watch.spec.ts`, `workspace-FileWatcher.test.ts` |
 | 構文エラーからの復旧 | `watch.spec.ts` |

@@ -68,3 +68,76 @@ test('未知のフォルダを指すショートカットは起動画面に案�
   await waitForDiagram(page);
   expect(await page.evaluate(() => window.__mmdView.getFileName())).toBe('diagram.mmd');
 });
+
+test('同じフォルダを開き直しても ID は変わらない（作ったショートカットが無効にならない）', async ({
+  page,
+  app,
+}) => {
+  await openApp(page, app);
+  const first = await page.evaluate(() => window.__mmdView.getWorkspaceId());
+  expect(first).not.toBe('');
+
+  // 再読み込みで自動復元したとき
+  await page.reload();
+  await waitForDiagram(page);
+  expect(await page.evaluate(() => window.__mmdView.getWorkspaceId())).toBe(first);
+
+  // 明示的に開き直したとき
+  await page.locator('#changeFolder').click();
+  await waitForDiagram(page);
+  expect(await page.evaluate(() => window.__mmdView.getWorkspaceId())).toBe(first);
+
+  // 記憶しているフォルダが重複して増えていない
+  const stored = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('mmd-view', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+      const tx = db.transaction('handles', 'readonly').objectStore('handles').getAllKeys();
+      tx.onsuccess = () => resolve(tx.result);
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+    return keys.filter((key) => String(key).startsWith('ws:')).length;
+  });
+  expect(stored).toBe(1);
+});
+
+test('旧形式（ID 無し）で記憶されていたフォルダも開ける', async ({ page, startApp }) => {
+  // ブラウザオンリー化の初期版は { dir, fileName } をそのまま保存していた。
+  // 更新したユーザーがフォルダを選び直さずに済むよう、読み込み時に移行する。
+  const app = await startApp({ open: false });
+
+  await page.evaluate(async (dirName) => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle(dirName, { create: true });
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('mmd-view', 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains('handles')) {
+          request.result.createObjectStore('handles');
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db
+        .transaction('handles', 'readwrite')
+        .objectStore('handles')
+        .put({ dir, fileName: 'diagram.mmd' }, 'last-workspace');
+      tx.onsuccess = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  }, app.dirName);
+
+  await page.reload();
+  await waitForDiagram(page);
+
+  // 選び直さずに復元され、ID が振られている（= ショートカットを作れる状態になる）
+  expect(await page.evaluate(() => window.__mmdView.getFileName())).toBe('diagram.mmd');
+  expect(await page.evaluate(() => window.__mmdView.getWorkspaceId())).not.toBe('');
+});
